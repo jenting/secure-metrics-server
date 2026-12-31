@@ -9,8 +9,10 @@ gen_server_cert_key() {
   req_extensions = v3_req
   prompt = no
 
+  # The kubernetes.io/kubelet-serving signer only accepts this subject format.
   [req_distinguished_name]
-  CN = metrics-server.kube-system.svc
+  O = system:nodes
+  CN = system:node:metrics-server.kube-system.svc
 
   [v3_req]
   basicConstraints = critical,CA:FALSE
@@ -27,20 +29,21 @@ EOF
 
   # Generate csr manifest
   cat > metrics-server.csr.yaml <<EOF
-  apiVersion: certificates.k8s.io/v1beta1
+  apiVersion: certificates.k8s.io/v1
   kind: CertificateSigningRequest
   metadata:
     name: metrics-server.kube-system.svc
   spec:
     request: $(cat server.csr | base64 | tr -d '\n')
+    signerName: kubernetes.io/kubelet-serving
     usages:
     - digital signature
     - key encipherment
     - server auth
 EOF
 
-  # Delete all csr
-  kubectl delete csr --all
+  # Delete the csr left by a previous run
+  kubectl delete csr metrics-server.kube-system.svc --ignore-not-found
 
   # Apply csr manifest
   kubectl apply -f metrics-server.csr.yaml
@@ -56,8 +59,19 @@ EOF
   # Get csr again
   kubectl get csr
 
-  # Retrieve cert after approval
-  kubectl -n kube-system get csr metrics-server.kube-system.svc -o jsonpath='{.status.certificate}' | base64 --decode > server.crt
+  # Retrieve cert after approval, it is issued asynchronously
+  cert=""
+  for _ in $(seq 30); do
+    cert=$(kubectl get csr metrics-server.kube-system.svc -o jsonpath='{.status.certificate}')
+    [ -n "$cert" ] && break
+    sleep 1
+  done
+  if [ -z "$cert" ]; then
+    echo "certificate was not issued" >&2
+    kubectl get csr metrics-server.kube-system.svc -o yaml >&2
+    exit 1
+  fi
+  echo "$cert" | base64 --decode > server.crt
 
   # Create secret with key and cert
   kubectl -n kube-system create secret tls metrics-server-cert --cert=server.crt --key=server.key || true
@@ -103,7 +117,7 @@ gen_apiservice_patch_manifest() {
     insecureSkipTLSVerify: false
     groupPriorityMinimum: 100
     versionPriority: 100
-    caBundle: $(cat kubernetes-ca.crt | base64 -w 0 && echo)
+    caBundle: $(cat kubernetes-ca.crt | base64 | tr -d '\n')
 EOF
 }
 
@@ -112,7 +126,9 @@ gen_kustomization_manifest() {
   cp ../release/kustomization.yaml .
 
   cat >> kustomization.yaml <<EOF
-patchesJson6902:
+patches:
+- path: patch-deployment.yaml
+- path: patch-apiservice.yaml
 - target:
     group: apps
     version: v1
@@ -129,9 +145,6 @@ patchesJson6902:
     - op: add 
       path: /spec/template/spec/containers/0/args/-
       value: --kubelet-insecure-tls
-patches:
-- patch-deployment.yaml
-- patch-apiservice.yaml	  
 EOF
 }
 

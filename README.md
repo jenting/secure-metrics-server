@@ -16,10 +16,10 @@ Then, deploys metrics-server _in secure_.
 
 1. Clone upstream metrics-server manifests.
 
-   At here, we clone the current latest metrics-server tag `v0.4.1`, you could switch to your preferred metrics-server release version.
+   At here, we clone the metrics-server tag `v0.9.2`, which supports Kubernetes 1.34+. You could switch to your preferred metrics-server release version.
    ```shell
-   git clone -b v0.4.1 git@github.com:kubernetes-sigs/metrics-server.git
-   cd metrics-server/manifests
+   git clone -b v0.9.2 git@github.com:kubernetes-sigs/metrics-server.git
+   cd metrics-server/manifests/overlays
    git clone git@github.com:jenting/secure-metrics-server.git
    cd secure-metrics-server
    ```
